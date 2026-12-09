@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1020" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Super Bomberman 5 Online</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main id="lobby" class="lobby">
+    <section class="card">
+      <header class="hero">
+        <div class="badge-row">
+          <span class="badge badge-accent">SNES</span>
+          <span class="badge">Multitap · Hasta 5 Jugadores</span>
+        </div>
+        <h1>Super Bomberman 5 <span>Online</span></h1>
+        <p class="subtitle">
+          Juega con tus amigos desde el celular o PC usando tu propia ROM.
+        </p>
+      </header>
+
+      <div id="server-status" class="status-pill status-checking" role="status" aria-live="polite">
+        <span class="dot"></span>
+        <span id="server-status-text">Comprobando servidor Netplay...</span>
+      </div>
+
+      <!-- Quick launch if ROM was previously saved locally in IndexedDB -->
+      <div id="saved-rom-box" class="saved-rom hidden">
+        <div class="saved-rom-info">
+          <span class="saved-label">ROM guardada en este dispositivo</span>
+          <strong id="saved-rom-name">BOMBER5.SMC</strong>
+        </div>
+        <div class="saved-rom-actions">
+          <button id="play-saved-btn" type="button" class="btn btn-primary btn-lg">
+            Jugar ahora
+          </button>
+          <button id="clear-saved-btn" type="button" class="btn btn-ghost" title="Borrar ROM guardada">
+            Cambiar
+          </button>
+        </div>
+      </div>
+
+      <!-- File picker / dropzone -->
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Seleccionar archivo ROM de Super Nintendo">
+        <input id="rom-input" type="file" accept=".smc,.sfc,.zip,.SMC,.SFC,.ZIP" hidden />
+        <div class="dropzone-icon" aria-hidden="true">💣</div>
+        <p class="dropzone-title">Selecciona tu archivo <code>BOMBER5.SMC</code></p>
+        <p class="dropzone-hint">Toca aquí para buscarlo en tu celular o arrástralo desde tu PC (.smc / .sfc)</p>
+        <span class="privacy-note">🔒 Tu ROM se queda en tu dispositivo. Nunca se sube a internet.</span>
+      </div>
+
+      <!-- Netplay Configuration -->
+      <details class="config-panel">
+        <summary>Configuración Online (Netplay)</summary>
+        <div class="config-body">
+          <label class="field">
+            <span>Servidor Netplay (URL)</span>
+            <input
+              id="netplay-url"
+              type="url"
+              placeholder="https://tu-app.onrender.com"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <small>
+              Si abres la web desde tu servidor en Render o localhost, se configura solo.
+              Todos tus amigos deben usar la misma URL.
+            </small>
+          </label>
+
+          <label class="field">
+            <span>ID de Lobby (debe ser igual para todos)</span>
+            <input id="game-id" type="number" min="1" max="999999" value="5005" />
+          </label>
+
+          <div class="config-actions">
+            <button id="save-config-btn" type="button" class="btn btn-secondary">
+              Guardar y probar conexión
+            </button>
+            <button id="share-link-btn" type="button" class="btn btn-ghost">
+              Copiar enlace para amigos
+            </button>
+          </div>
+          <p id="config-feedback" class="feedback" role="status" aria-live="polite"></p>
+        </div>
+      </details>
+
+      <!-- Quick instructions -->
+      <section class="guide">
+        <h2>¿Cómo jugar online con amigos?</h2>
+        <ol>
+          <li>Envía el archivo <code>BOMBER5.SMC</code> a tus amigos y compárteles el enlace de esta página.</li>
+          <li>Cada jugador carga <code>BOMBER5.SMC</code> en su celular (queda guardado para la próxima vez).</li>
+          <li>Dentro del emulador, abre el menú <strong>Netplay</strong> (ícono de red 🌐) → uno crea la sala y los demás se unen.</li>
+          <li>Entren a <strong>BATTLE GAME</strong> en el juego (el modo Multitap para hasta 5 jugadores viene activado).</li>
+        </ol>
+      </section>
+    </section>
+  </main>
+
+  <!-- Fullscreen Game Stage -->
+  <section id="stage" class="stage hidden" aria-label="Pantalla del juego">
+    <header class="stage-bar">
+      <button id="exit-game-btn" type="button" class="bar-btn">← Salir</button>
+      <span id="stage-title" class="stage-title">Super Bomberman 5</span>
+      <button id="fullscreen-btn" type="button" class="bar-btn">⛶ Pantalla completa</button>
+    </header>
+    <div class="emulator-wrap">
+      <div id="game"></div>
+    </div>
+  </section>
+
+  <script src="./app.js"></script>
+</body>
+</html>
