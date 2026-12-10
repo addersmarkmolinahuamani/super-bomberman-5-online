@@ -10,8 +10,16 @@ const server = http.createServer(app);
 app.use(cors({ origin: "*", methods: ["GET", "POST", "OPTIONS"] }));
 app.use(express.json());
 
-// Serve the mobile web app from /public
-app.use(express.static(path.join(__dirname, "public")));
+// Serve the mobile web app from /public (no-store for HTML/JS/CSS so mobile always gets latest fixes)
+app.use(
+  express.static(path.join(__dirname, "public"), {
+    setHeaders(res, filePath) {
+      if (/\.(html|js|css)$/i.test(filePath)) {
+        res.setHeader("Cache-Control", "no-store, must-revalidate");
+      }
+    },
+  })
+);
 
 // EmulatorJS-compatible Netplay state (mirrors EmulatorJS/EmulatorJS-Netplay protocol)
 const rooms = new Map(); // sessionId -> { owner, players: Map<playerId, extra>, peers: [], room_name, game_id, domain, password, max_players }
@@ -56,7 +64,7 @@ app.get("/health", (_req, res) => {
   res.json({ ok: true, rooms: rooms.size });
 });
 
-// Optional ICE/TURN config (reads TURN_URL, TURN_USER, TURN_PASS from env if configured)
+// Optional ICE/TURN config (fast STUN by default; avoids slow dead public TURN timeouts)
 app.get("/ice-config", (_req, res) => {
   const iceServers = [
     { urls: "stun:stun.l.google.com:19302" },
@@ -69,24 +77,6 @@ app.get("/ice-config", (_req, res) => {
     if (process.env.TURN_USER) turnEntry.username = process.env.TURN_USER;
     if (process.env.TURN_PASS) turnEntry.credential = process.env.TURN_PASS;
     iceServers.push(turnEntry);
-  } else {
-    iceServers.push(
-      {
-        urls: "turn:openrelay.metered.ca:80",
-        username: "openrelayproject",
-        credential: "openrelayproject",
-      },
-      {
-        urls: "turn:openrelay.metered.ca:443",
-        username: "openrelayproject",
-        credential: "openrelayproject",
-      },
-      {
-        urls: "turn:openrelay.metered.ca:443?transport=tcp",
-        username: "openrelayproject",
-        credential: "openrelayproject",
-      }
-    );
   }
 
   res.json({ iceServers });
@@ -134,6 +124,8 @@ const io = new Server(server, {
     origin: "*",
     methods: ["GET", "POST"],
   },
+  pingInterval: 10000,
+  pingTimeout: 25000,
   maxHttpBufferSize: 50 * 1024 * 1024, // Support large SNES save-state snapshots
 });
 

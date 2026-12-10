@@ -33,6 +33,7 @@
   const statusPillEl = document.getElementById("server-status");
   const statusTextEl = document.getElementById("server-status-text");
   const exitGameBtn = document.getElementById("exit-game-btn");
+  const netplayBadgeEl = document.getElementById("netplay-badge");
   const netplayBtn = document.getElementById("netplay-btn");
   const helpBtn = document.getElementById("help-btn");
   const fullscreenBtn = document.getElementById("fullscreen-btn");
@@ -57,6 +58,17 @@
     toastTimer = setTimeout(() => {
       stageToastEl.classList.add("hidden");
     }, ms);
+  }
+
+  function setNetplayBadge(text, mode) {
+    if (!netplayBadgeEl) return;
+    if (!text) {
+      netplayBadgeEl.className = "netplay-badge hidden";
+      netplayBadgeEl.textContent = "";
+      return;
+    }
+    netplayBadgeEl.textContent = text;
+    netplayBadgeEl.className = `netplay-badge ${mode ? "mode-" + mode : ""}`;
   }
 
   function isTouchDevice() {
@@ -272,16 +284,9 @@
     showStageToast("Netplay no está disponible aún. Verifica la URL del servidor.");
   }
 
-  // --- Patch EmulatorJS Netplay for reliable Android/iOS video streaming ---
+  // --- Patch EmulatorJS Netplay for reliable Android/iOS video + automatic Socket.IO relay fallback ---
   function installNetplayVideoFix() {
-    let attempts = 0;
     const timer = setInterval(() => {
-      attempts++;
-      if (attempts > 160) {
-        clearInterval(timer);
-        return;
-      }
-
       const emu = window.EJS_emulator;
       const np = emu && emu.netplay;
       if (!np || np.__sb5Patched) return;
@@ -291,10 +296,24 @@
 
       const emulatorWrap = document.querySelector(".emulator-wrap") || stageEl;
 
-      // 1. HOST FIX: Capture through a clean 2D canvas (512x384, 16-aligned) instead of
-      // calling captureStream() directly on a WebGL canvas (which outputs black frames on Android Chrome).
+      // --- HOST: 2D Canvas WebRTC capture (512x384, 16-aligned) ---
       let hostCaptureRaf = null;
       let hostCaptureCanvas = null;
+
+      // --- HOST: Socket.IO binary JPEG relay fallback (256x224 @ ~18fps) ---
+      let hostRelayTimer = null;
+      let hostRelayCanvas = null;
+      let hostRelayCtx = null;
+      let hostRelayEncoding = false;
+      let hostRelayActive = false;
+      let hostRelayLastRequest = 0;
+
+      // --- GUEST: Fallback canvas + WebRTC vs Relay monitor ---
+      let guestMonitorTimer = null;
+      let guestDecodingFrame = false;
+      let guestUsingRelay = false;
+      let guestLastVideoTime = -1;
+      let guestVideoStallTicks = 0;
 
       function stopHostCapture() {
         if (hostCaptureRaf) {
@@ -307,6 +326,201 @@
         hostCaptureCanvas = null;
       }
 
+      function stopHostRelay() {
+        hostRelayActive = false;
+        hostRelayEncoding = false;
+        if (hostRelayTimer) {
+          clearInterval(hostRelayTimer);
+          hostRelayTimer = null;
+        }
+        hostRelayCanvas = null;
+        hostRelayCtx = null;
+      }
+
+      function startHostRelay() {
+        if (hostRelayActive || !np.owner || !np.socket || !np.socket.connected) return;
+        hostRelayActive = true;
+        hostRelayCanvas = document.createElement("canvas");
+        hostRelayCanvas.width = 256;
+        hostRelayCanvas.height = 224;
+        hostRelayCtx = hostRelayCanvas.getContext("2d", { alpha: false });
+        hostRelayCtx.imageSmoothingEnabled = false;
+
+        hostRelayTimer = setInterval(() => {
+          if (
+            !hostRelayActive ||
+            !np.emu.isNetplay ||
+            !np.owner ||
+            !np.socket ||
+            !np.socket.connected ||
+            Date.now() - hostRelayLastRequest > 7000
+          ) {
+            stopHostRelay();
+            return;
+          }
+          if (hostRelayEncoding) return;
+
+          const src =
+            (np.emu.frontend && np.emu.frontend.canvas) ||
+            np.emu.canvas ||
+            document.querySelector("#game canvas");
+          if (!src || src.width === 0 || src.height === 0) return;
+
+          hostRelayEncoding = true;
+          try {
+            hostRelayCtx.drawImage(src, 0, 0, hostRelayCanvas.width, hostRelayCanvas.height);
+            hostRelayCanvas.toBlob(
+              (blob) => {
+                if (!blob || !hostRelayActive || !np.socket || !np.socket.connected) {
+                  hostRelayEncoding = false;
+                  return;
+                }
+                blob
+                  .arrayBuffer()
+                  .then((buf) => {
+                    if (hostRelayActive && np.socket && np.socket.connected) {
+                      np.socket.emit("snapshot", { sb5Frame: buf, mime: "image/jpeg" });
+                    }
+                  })
+                  .catch(() => {})
+                  .finally(() => {
+                    hostRelayEncoding = false;
+                  });
+              },
+              "image/jpeg",
+              0.7
+            );
+          } catch {
+            hostRelayEncoding = false;
+          }
+        }, 55); // ~18 fps crisp SNES relay (~100 KB/s)
+      }
+
+      function removeGuestVideo() {
+        const existing = document.getElementById("guest-remote-video");
+        if (existing) existing.remove();
+      }
+
+      function removeGuestFallbackCanvas() {
+        const existing = document.getElementById("guest-fallback-canvas");
+        if (existing) existing.remove();
+      }
+
+      function ensureGuestFallbackCanvas() {
+        let canvas = document.getElementById("guest-fallback-canvas");
+        if (!canvas) {
+          canvas = document.createElement("canvas");
+          canvas.id = "guest-fallback-canvas";
+          canvas.width = 256;
+          canvas.height = 224;
+          const ctx = canvas.getContext("2d", { alpha: false });
+          ctx.fillStyle = "#080c18";
+          ctx.fillRect(0, 0, 256, 224);
+          ctx.fillStyle = "#facc15";
+          ctx.font = "bold 14px system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("Conectando video...", 128, 112);
+          emulatorWrap.appendChild(canvas);
+        }
+        canvas.style.display = "block";
+        return canvas;
+      }
+
+      function stopGuestMonitor() {
+        if (guestMonitorTimer) {
+          clearInterval(guestMonitorTimer);
+          guestMonitorTimer = null;
+        }
+        guestUsingRelay = false;
+        guestDecodingFrame = false;
+        guestLastVideoTime = -1;
+        guestVideoStallTicks = 0;
+      }
+
+      // Attach Socket.IO fallback handlers once per socket instance
+      function attachSocketFallback(socket) {
+        if (!socket || socket.__sb5FallbackBound) return;
+        socket.__sb5FallbackBound = true;
+
+        // HOST receives fallback guest inputs over Socket.IO when WebRTC DataChannel isn't open
+        socket.on("input", (payload) => {
+          if (!np.owner || !np.emu.isNetplay || !payload || !Array.isArray(payload.sb5Input)) return;
+          const [player, index, value] = payload.sb5Input;
+          const gm = np.emu.gameManager;
+          if (gm && gm.functions && typeof gm.functions.simulateInput === "function") {
+            gm.functions.simulateInput(player, index, value);
+          }
+        });
+
+        // HOST receives relay requests from guests whose WebRTC video didn't decode
+        socket.on("data-message", (d) => {
+          if (!np.owner || !np.emu.isNetplay || !d || typeof d !== "object") return;
+          if (d.sb5NeedRelay === true) {
+            hostRelayLastRequest = Date.now();
+            startHostRelay();
+          }
+        });
+
+        // GUEST receives binary JPEG frames over Socket.IO when in Relay mode
+        socket.on("snapshot", (payload) => {
+          if (np.owner || !np.emu.isNetplay || !payload || !payload.sb5Frame) return;
+          if (guestDecodingFrame) return;
+
+          // If WebRTC video is actively playing & advancing, skip relay drawing
+          const vid = document.getElementById("guest-remote-video");
+          if (vid && vid.style.display !== "none" && vid.videoWidth > 0 && vid.readyState >= 2 && !guestUsingRelay) {
+            return;
+          }
+
+          guestDecodingFrame = true;
+          const canvas = ensureGuestFallbackCanvas();
+          if (np.emu.netplayCanvas) np.emu.netplayCanvas.style.display = "none";
+          if (vid) vid.style.display = "none";
+
+          // Mark netplay healthy so EmulatorJS never auto-kicks guest
+          np.webRtcReady = true;
+          np._gotVideoEver = true;
+          clearTimeout(np.connectionTimeout);
+
+          if (!guestUsingRelay) {
+            guestUsingRelay = true;
+            setNetplayBadge("🟠 Relay", "relay");
+          }
+
+          const blob = new Blob([payload.sb5Frame], { type: payload.mime || "image/jpeg" });
+          const ctx = canvas.getContext("2d", { alpha: false });
+
+          if (typeof createImageBitmap === "function") {
+            createImageBitmap(blob)
+              .then((bmp) => {
+                ctx.imageSmoothingEnabled = false;
+                ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+                bmp.close();
+              })
+              .catch(() => {})
+              .finally(() => {
+                guestDecodingFrame = false;
+              });
+          } else {
+            const url = URL.createObjectURL(blob);
+            const img = new Image();
+            img.onload = () => {
+              ctx.imageSmoothingEnabled = false;
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              URL.revokeObjectURL(url);
+              guestDecodingFrame = false;
+            };
+            img.onerror = () => {
+              URL.revokeObjectURL(url);
+              guestDecodingFrame = false;
+            };
+            img.src = url;
+          }
+        });
+      }
+
+      // 1. HOST FIX: Capture through a clean attached 2D canvas (512x384, 16-aligned)
       np.initWebRTCStream = function () {
         if (this.localStream) return Promise.resolve();
 
@@ -330,7 +544,6 @@
             hostCaptureCanvas = document.createElement("canvas");
             hostCaptureCanvas.width = 512;
             hostCaptureCanvas.height = 384;
-            // Attach visibly (1x1 transparent) so Android Chrome never throttles captureStream()
             Object.assign(hostCaptureCanvas.style, {
               position: "fixed",
               left: "0",
@@ -347,7 +560,6 @@
             ctx.fillStyle = "#000";
             ctx.fillRect(0, 0, hostCaptureCanvas.width, hostCaptureCanvas.height);
 
-            // Paint one initial frame immediately before capturing
             try {
               if (emuCanvas.width > 0 && emuCanvas.height > 0) {
                 ctx.drawImage(emuCanvas, 0, 0, hostCaptureCanvas.width, hostCaptureCanvas.height);
@@ -387,7 +599,6 @@
             const finalStream = new MediaStream();
             rawStream.getVideoTracks().forEach((t) => finalStream.addTrack(t));
 
-            // Keep host audio capture
             try {
               let audioAdded = false;
               if (typeof this._captureHostAudio === "function") {
@@ -419,8 +630,7 @@
         });
       };
 
-      // 2. CODEC FIX: Prefer VP8 over Android hardware H.264 encoders (which often produce
-      // black video frames on Xiaomi/Qualcomm/MediaTek mobile Chrome).
+      // 2. CODEC FIX: Prefer VP8 over buggy Android hardware H.264 encoders
       np._preferH264 = function (pc) {
         try {
           if (!window.RTCRtpSender || !RTCRtpSender.getCapabilities) return;
@@ -436,14 +646,99 @@
         } catch {}
       };
 
-      // 3. GUEST FIX: Mount the remote <video> element directly in the visible DOM!
-      // Android Chrome suspends decoding on detached display:none <video> elements,
-      // causing drawImage(video) onto netplayCanvas to draw solid black.
-      function removeGuestVideo() {
-        const existing = document.getElementById("guest-remote-video");
-        if (existing) existing.remove();
-      }
+      // 3. ROOM JOINED HOOK: Prevent 15s auto-kick + wire Socket.IO video & input fallback!
+      const origRoomJoined = np.roomJoined.bind(np);
+      np.roomJoined = function (isOwner, roomName, password, roomId) {
+        const result = origRoomJoined(isOwner, roomName, password, roomId);
+        attachSocketFallback(this.socket);
 
+        if (isOwner) {
+          setNetplayBadge("🟢 Host", "hd");
+          return result;
+        }
+
+        // GUEST: cancel EmulatorJS's aggressive 15s auto-leave timeout so mobile users aren't kicked
+        clearTimeout(this.connectionTimeout);
+        this.connectionTimeout = null;
+        setNetplayBadge("🟡 Conectando...", "wait");
+
+        if (this.emu.netplayCanvas) {
+          this.emu.netplayCanvas.style.display = "none";
+        }
+        ensureGuestFallbackCanvas();
+
+        // Hybrid input forwarding: WebRTC DataChannel if open, otherwise Socket.IO "input" relay!
+        if (this.emu.gameManager && this.emu.gameManager.functions) {
+          this.emu.gameManager.functions.simulateInput = (player, index, value) => {
+            const pidx = this.getUserIndex();
+            const pcs = this.peerConnections || {};
+            let sentViaDc = false;
+            for (const key in pcs) {
+              if (pcs[key] && pcs[key].dataChannel && pcs[key].dataChannel.readyState === "open") {
+                try {
+                  pcs[key].dataChannel.send(JSON.stringify({ player: pidx, index, value }));
+                  sentViaDc = true;
+                } catch {}
+              }
+            }
+            if (!sentViaDc && this.socket && this.socket.connected) {
+              this.socket.emit("input", { sb5Input: [pidx, index, value] });
+            }
+          };
+        }
+
+        // Monitor WebRTC video health; automatically activate Socket.IO Relay if WebRTC video doesn't play within 2s!
+        stopGuestMonitor();
+        const joinedAt = Date.now();
+        guestMonitorTimer = setInterval(() => {
+          if (!this.emu.isNetplay || this.owner) {
+            stopGuestMonitor();
+            return;
+          }
+
+          const vid = document.getElementById("guest-remote-video");
+          const hasLiveWebRtc =
+            vid &&
+            vid.videoWidth > 0 &&
+            vid.readyState >= 2 &&
+            !vid.paused &&
+            vid.currentTime > 0;
+
+          if (hasLiveWebRtc) {
+            if (vid.currentTime !== guestLastVideoTime) {
+              guestLastVideoTime = vid.currentTime;
+              guestVideoStallTicks = 0;
+
+              // WebRTC is actively decoding live frames! Use WebRTC HD video & stop relay.
+              vid.style.display = "block";
+              const fb = document.getElementById("guest-fallback-canvas");
+              if (fb) fb.style.display = "none";
+              if (guestUsingRelay) {
+                guestUsingRelay = false;
+                if (this.socket && this.socket.connected) {
+                  this.socket.emit("data-message", { sb5NeedRelay: false });
+                }
+              }
+              setNetplayBadge("🟢 HD", "hd");
+              return;
+            } else {
+              guestVideoStallTicks++;
+            }
+          }
+
+          // After 2 seconds without live WebRTC video (or if WebRTC stalled >= 3s), request Socket.IO video relay!
+          const elapsed = Date.now() - joinedAt;
+          if (elapsed >= 2000 || guestVideoStallTicks >= 3) {
+            if (this.socket && this.socket.connected) {
+              this.socket.emit("data-message", { sb5NeedRelay: true });
+            }
+          }
+        }, 1000);
+
+        return result;
+      };
+
+      // 4. GUEST FIX: Mount WebRTC <video> visibly in DOM (hidden until frames actually decode)
       const origDrawVideoToCanvas = np.drawVideoToCanvas.bind(np);
       np.drawVideoToCanvas = function () {
         const video = this.video;
@@ -456,12 +751,11 @@
         video.playsInline = true;
         video.setAttribute("playsinline", "");
         video.setAttribute("webkit-playsinline", "");
-        video.style.display = "block";
+        video.style.display = "none"; // Revealed once frames are actually decoded (fallback canvas shows until then)
         video.style.visibility = "visible";
 
         emulatorWrap.appendChild(video);
 
-        // Hide the black overlay canvas once visible <video> is mounted
         if (this.emu.netplayCanvas) {
           this.emu.netplayCanvas.style.display = "none";
         }
@@ -479,11 +773,14 @@
         video.onloadeddata = () => {
           ensurePlaying();
           if (video.videoWidth > 0) {
+            video.style.display = "block";
+            const fb = document.getElementById("guest-fallback-canvas");
+            if (fb) fb.style.display = "none";
+            setNetplayBadge("🟢 HD", "hd");
             showStageToast("Video conectado", 1500);
           }
         };
 
-        // Keep trying play() if mobile browser paused video before frames arrived
         const watchdog = setInterval(() => {
           if (!document.getElementById("guest-remote-video")) {
             clearInterval(watchdog);
@@ -494,7 +791,6 @@
           }
         }, 1000);
 
-        // Also retry play() on first tap in case mobile browser paused autoplay
         const unlockPlay = () => {
           ensurePlaying();
           if (video.readyState >= 2 && !video.paused) {
@@ -513,11 +809,15 @@
         };
       };
 
-      // 4. Clean up on room leave
+      // 5. Clean up everything on room leave
       const origLeaveRoom = np.leaveRoom.bind(np);
       np.leaveRoom = function () {
         stopHostCapture();
+        stopHostRelay();
+        stopGuestMonitor();
         removeGuestVideo();
+        removeGuestFallbackCanvas();
+        setNetplayBadge("");
         return origLeaveRoom();
       };
     }, 150);
@@ -656,21 +956,6 @@
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
       { urls: "stun:stun.cloudflare.com:3478" },
-      {
-        urls: "turn:openrelay.metered.ca:80",
-        username: "openrelayproject",
-        credential: "openrelayproject",
-      },
-      {
-        urls: "turn:openrelay.metered.ca:443",
-        username: "openrelayproject",
-        credential: "openrelayproject",
-      },
-      {
-        urls: "turn:openrelay.metered.ca:443?transport=tcp",
-        username: "openrelayproject",
-        credential: "openrelayproject",
-      },
     ];
 
     if (netplayUrl) {

@@ -426,6 +426,32 @@ code {
   gap: 6px;
 }
 
+.netplay-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid var(--border);
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.netplay-badge.mode-hd {
+  border-color: rgba(34, 197, 94, 0.55);
+  color: #86efac;
+}
+
+.netplay-badge.mode-relay {
+  border-color: rgba(249, 115, 22, 0.6);
+  color: #fdba74;
+}
+
+.netplay-badge.mode-wait {
+  border-color: rgba(234, 179, 8, 0.55);
+  color: #fde047;
+}
+
 .bar-btn {
   appearance: none;
   background: rgba(255, 255, 255, 0.08);
@@ -469,8 +495,9 @@ code {
   z-index: 200 !important;
 }
 
-/* Guest Netplay live <video> element and fallback canvas */
-#guest-remote-video {
+/* Guest Netplay live <video> element and Socket.IO fallback canvas */
+#guest-remote-video,
+#guest-fallback-canvas {
   position: absolute;
   top: 0;
   left: 0;
@@ -484,6 +511,10 @@ code {
   image-rendering: pixelated;
 }
 
+#guest-fallback-canvas {
+  z-index: 24;
+}
+
 #game > canvas.ejs_canvas {
   z-index: 10 !important;
   object-fit: contain !important;
@@ -492,10 +523,11 @@ code {
 
 @media (orientation: portrait) and (max-width: 768px) {
   #guest-remote-video,
+  #guest-fallback-canvas,
   #game > canvas.ejs_canvas {
     height: 46% !important;
     top: 0 !important;
-    object-position: center center !important;
+    object-position: top center !important;
   }
 }
 
