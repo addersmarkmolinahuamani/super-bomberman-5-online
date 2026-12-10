@@ -296,6 +296,44 @@
 
       const emulatorWrap = document.querySelector(".emulator-wrap") || stageEl;
 
+      // Helper: crop only the actual 4:3 SNES viewport out of emuCanvas
+      // (removes portrait bottom black space or landscape side pillars so guest gets full-size video!)
+      function drawCroppedEmu(ctx, src, dstW, dstH) {
+        const sw = src.width;
+        const sh = src.height;
+        if (!sw || !sh) return false;
+        const nativeAspect = 4 / 3;
+        const srcAspect = sw / sh;
+        let sx = 0;
+        let sy = 0;
+        let cw = sw;
+        let ch = sh;
+        if (srcAspect > nativeAspect + 0.05) {
+          ch = sh;
+          cw = sh * nativeAspect;
+          sx = (sw - cw) / 2;
+        } else if (srcAspect < nativeAspect - 0.05) {
+          cw = sw;
+          ch = sw / nativeAspect;
+          sy = 0;
+        }
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(src, Math.round(sx), Math.round(sy), Math.max(1, Math.round(cw)), Math.max(1, Math.round(ch)), 0, 0, dstW, dstH);
+        return true;
+      }
+
+      // Detect WebP encoding support for smaller/faster Relay frames
+      const relayMime = (() => {
+        try {
+          const c = document.createElement("canvas");
+          c.width = 2;
+          c.height = 2;
+          return c.toDataURL("image/webp").startsWith("data:image/webp") ? "image/webp" : "image/jpeg";
+        } catch {
+          return "image/jpeg";
+        }
+      })();
+
       // --- HOST: 2D Canvas WebRTC capture (512x384, 16-aligned) ---
       let hostCaptureRaf = null;
       let hostCaptureCanvas = null;
@@ -368,7 +406,10 @@
 
           hostRelayEncoding = true;
           try {
-            hostRelayCtx.drawImage(src, 0, 0, hostRelayCanvas.width, hostRelayCanvas.height);
+            if (!drawCroppedEmu(hostRelayCtx, src, hostRelayCanvas.width, hostRelayCanvas.height)) {
+              hostRelayEncoding = false;
+              return;
+            }
             hostRelayCanvas.toBlob(
               (blob) => {
                 if (!blob || !hostRelayActive || !np.socket || !np.socket.connected) {
@@ -379,7 +420,7 @@
                   .arrayBuffer()
                   .then((buf) => {
                     if (hostRelayActive && np.socket && np.socket.connected) {
-                      np.socket.emit("snapshot", { sb5Frame: buf, mime: "image/jpeg" });
+                      np.socket.emit("snapshot", { sb5Frame: buf, mime: relayMime });
                     }
                   })
                   .catch(() => {})
@@ -387,13 +428,13 @@
                     hostRelayEncoding = false;
                   });
               },
-              "image/jpeg",
-              0.7
+              relayMime,
+              0.62
             );
           } catch {
             hostRelayEncoding = false;
           }
-        }, 55); // ~18 fps crisp SNES relay (~100 KB/s)
+        }, 45); // ~22 fps WebP SNES relay
       }
 
       function removeGuestVideo() {
@@ -561,9 +602,7 @@
             ctx.fillRect(0, 0, hostCaptureCanvas.width, hostCaptureCanvas.height);
 
             try {
-              if (emuCanvas.width > 0 && emuCanvas.height > 0) {
-                ctx.drawImage(emuCanvas, 0, 0, hostCaptureCanvas.width, hostCaptureCanvas.height);
-              }
+              drawCroppedEmu(ctx, emuCanvas, hostCaptureCanvas.width, hostCaptureCanvas.height);
             } catch {}
 
             let lastDraw = 0;
@@ -576,9 +615,8 @@
                     (this.emu.frontend && this.emu.frontend.canvas) ||
                     this.emu.canvas ||
                     emuCanvas;
-                  if (src && src.width > 0 && src.height > 0) {
-                    ctx.imageSmoothingEnabled = false;
-                    ctx.drawImage(src, 0, 0, hostCaptureCanvas.width, hostCaptureCanvas.height);
+                  if (src) {
+                    drawCroppedEmu(ctx, src, hostCaptureCanvas.width, hostCaptureCanvas.height);
                   }
                 } catch {}
                 lastDraw = now;
@@ -726,9 +764,9 @@
             }
           }
 
-          // After 2 seconds without live WebRTC video (or if WebRTC stalled >= 3s), request Socket.IO video relay!
+          // After 3.5 seconds without live WebRTC video (or if WebRTC stalled >= 3s), request Socket.IO video relay
           const elapsed = Date.now() - joinedAt;
-          if (elapsed >= 2000 || guestVideoStallTicks >= 3) {
+          if (elapsed >= 3500 || guestVideoStallTicks >= 3) {
             if (this.socket && this.socket.connected) {
               this.socket.emit("data-message", { sb5NeedRelay: true });
             }
