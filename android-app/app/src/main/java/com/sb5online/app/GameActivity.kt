@@ -27,10 +27,12 @@ import kotlin.concurrent.thread
 class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     companion object {
-        const val EXTRA_MODE = "mode" // "solo" | "host" | "guest"
+        const val EXTRA_MODE = "mode" // "solo" | "host" | "guest" | "online_host" | "online_guest"
         const val EXTRA_ROM_PATH = "rom_path"
         const val EXTRA_ROOM_NAME = "room_name"
         const val EXTRA_HOST_IP = "host_ip"
+        const val EXTRA_SERVER_URL = "server_url"
+        const val EXTRA_ROOM_CODE = "room_code"
     }
 
     private lateinit var engine: SnesEngine
@@ -44,7 +46,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var floatingCheck: CheckBox
     private lateinit var muteBtn: Button
 
-    private var netplay: LanNetplaySession? = null
+    private var netplay: NetplaySession? = null
     private val emuRunning = AtomicBoolean(false)
     private var emuThread: Thread? = null
     private var isMuted = false
@@ -58,6 +60,8 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val romPath = intent.getStringExtra(EXTRA_ROM_PATH)
         val roomName = intent.getStringExtra(EXTRA_ROOM_NAME) ?: "Sala Bomberman"
         val hostIp = intent.getStringExtra(EXTRA_HOST_IP) ?: "192.168.43.1"
+        val serverUrl = intent.getStringExtra(EXTRA_SERVER_URL) ?: OnlineApi.DEFAULT_SERVER_URL
+        val roomCode = intent.getStringExtra(EXTRA_ROOM_CODE) ?: ""
 
         if (romPath.isNullOrBlank() || !File(romPath).exists()) {
             Toast.makeText(this, "No se encontró el archivo ROM", Toast.LENGTH_LONG).show()
@@ -79,22 +83,41 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             return
         }
 
-        if (mode == "host" || mode == "guest") {
-            netplay = LanNetplaySession(
-                isHost = (mode == "host"),
-                roomName = roomName,
-                romCrc = romCrc,
-                hostIp = hostIp,
-                onStatus = { text -> runOnUiThread { statusPill.text = text } },
-                onError = { err ->
-                    runOnUiThread {
-                        Toast.makeText(this, err, Toast.LENGTH_LONG).show()
-                        statusPill.text = "Error LAN"
+        when (mode) {
+            "host", "guest" -> {
+                netplay = LanNetplaySession(
+                    isHost = (mode == "host"),
+                    roomName = roomName,
+                    romCrc = romCrc,
+                    hostIp = hostIp,
+                    onStatus = { text -> runOnUiThread { statusPill.text = text } },
+                    onError = { err ->
+                        runOnUiThread {
+                            Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+                            statusPill.text = "Error LAN"
+                        }
                     }
-                }
-            ).also { it.start() }
-        } else {
-            statusPill.text = "Solo · 60 FPS"
+                ).also { it.start() }
+            }
+            "online_host", "online_guest" -> {
+                netplay = OnlineNetplaySession(
+                    isHost = (mode == "online_host"),
+                    serverUrl = serverUrl,
+                    roomName = roomName,
+                    joinCode = roomCode,
+                    romCrc = romCrc,
+                    onStatus = { text -> runOnUiThread { statusPill.text = text } },
+                    onError = { err ->
+                        runOnUiThread {
+                            Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+                            statusPill.text = "Error Online"
+                        }
+                    }
+                ).also { it.start() }
+            }
+            else -> {
+                statusPill.text = "Solo · 60 FPS"
+            }
         }
 
         startEmulationLoop()
@@ -161,7 +184,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         hudBar.addView(statusPill, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        if (mode == "host" || mode == "guest") {
+        if (mode != "solo") {
             val syncBtn = makeHudBtn("🔄 Sync", Color.parseColor("#CCEA580C")) {
                 netplay?.requestResync()
                 Toast.makeText(this, "Sincronizando partida...", Toast.LENGTH_SHORT).show()
@@ -350,15 +373,9 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     0L
                 }
 
-                // Refresh live HUD ping & player count every ~30 frames (0.5s)
+                // Refresh live HUD ping, room code & player count every ~30 frames (0.5s)
                 if (session != null && (++hudCounter % 30 == 0)) {
-                    val label = if (session.isHost) {
-                        "Host P1 · ${session.connectedPlayers}/5"
-                    } else if (session.isSynced) {
-                        "P${session.localPort + 1} · ${session.pingMs}ms · ${session.connectedPlayers}/5"
-                    } else {
-                        "Conectando..."
-                    }
+                    val label = session.statusLabel
                     runOnUiThread { statusPill.text = label }
                 }
 

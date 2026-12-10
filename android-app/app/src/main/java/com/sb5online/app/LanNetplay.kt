@@ -22,6 +22,19 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
+interface NetplaySession {
+    val isHost: Boolean
+    val localPort: Int
+    val connectedPlayers: Int
+    val pingMs: Int
+    val isSynced: Boolean
+    val statusLabel: String
+    fun start()
+    fun tickFrame(engine: SnesEngine, localInputMask: Int): Long
+    fun requestResync()
+    fun stop()
+}
+
 data class DiscoveredRoom(
     val hostIp: String,
     val roomName: String,
@@ -164,13 +177,13 @@ class LanRoomDiscoverer(private val onRoomsUpdated: (List<DiscoveredRoom>) -> Un
  * - Zero internet / zero mobile data required!
  */
 class LanNetplaySession(
-    val isHost: Boolean,
+    override val isHost: Boolean,
     private val roomName: String,
     private val romCrc: String,
     private val hostIp: String,
     private val onStatus: (String) -> Unit,
     private val onError: (String) -> Unit
-) {
+) : NetplaySession {
     companion object {
         private const val TCP_HELLO: Byte = 1
         private const val TCP_WELCOME: Byte = 2
@@ -219,14 +232,23 @@ class LanNetplaySession(
     private val pendingSyncRequests = AtomicBoolean(false)
     private val incomingStates = ConcurrentLinkedQueue<IncomingStateSync>()
 
-    @Volatile var localPort: Int = if (isHost) 0 else -1
+    @Volatile override var localPort: Int = if (isHost) 0 else -1
         private set
-    @Volatile var connectedPlayers: Int = 1
+    @Volatile override var connectedPlayers: Int = 1
         private set
-    @Volatile var pingMs: Int = 0
+    @Volatile override var pingMs: Int = 0
         private set
-    @Volatile var isSynced: Boolean = isHost
+    @Volatile override var isSynced: Boolean = isHost
         private set
+
+    override val statusLabel: String
+        get() = if (isHost) {
+            "LAN Host P1 · $connectedPlayers/5"
+        } else if (isSynced) {
+            "LAN P${localPort + 1} · ${pingMs}ms · $connectedPlayers/5"
+        } else {
+            "Conectando LAN..."
+        }
 
     // Deterministic Rollback State & Input History (accessed on emu thread + synced UDP writes)
     private val inputLock = Any()
@@ -244,7 +266,7 @@ class LanNetplaySession(
     var currentFrame: Int = 0
         private set
 
-    fun start() {
+    override fun start() {
         if (!running.compareAndSet(false, true)) return
         if (isHost) {
             startHost()
@@ -485,7 +507,7 @@ class LanNetplaySession(
         }
     }
 
-    fun requestResync() {
+    override fun requestResync() {
         if (isHost) {
             pendingSyncRequests.set(true)
         } else {
@@ -648,7 +670,7 @@ class LanNetplaySession(
      * Called once per 60Hz tick on the emulation thread.
      * Returns extra pacing sleep in milliseconds (+2ms if slightly ahead of peer, 0 normally).
      */
-    fun tickFrame(engine: SnesEngine, localInputMask: Int): Long {
+    override fun tickFrame(engine: SnesEngine, localInputMask: Int): Long {
         // 1. GUEST: Apply any fresh full state snapshot from Host
         if (!isHost) {
             var latestSync: IncomingStateSync? = null
@@ -776,7 +798,7 @@ class LanNetplaySession(
         return 0L
     }
 
-    fun stop() {
+    override fun stop() {
         running.set(false)
         try { tcpServer?.close() } catch (_: Exception) {}
         try { guestTcpSocket?.close() } catch (_: Exception) {}

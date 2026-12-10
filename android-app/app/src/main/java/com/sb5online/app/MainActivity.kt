@@ -28,6 +28,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playSoloBtn: Button
     private lateinit var hostBtn: Button
     private lateinit var joinBtn: Button
+    private lateinit var onlineBtn: Button
 
     private var savedRomFile: File? = null
     private var savedRomName: String = "BOMBER5.SMC"
@@ -95,17 +96,17 @@ class MainActivity : AppCompatActivity() {
         container.addView(badge)
 
         val title = TextView(this).apply {
-            text = "Super Bomberman 5\nHotspot 0-Lag"
+            text = "Super Bomberman 5\nLAN 0-Lag + Online"
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 25f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, dp(12), 0, dp(6))
         }
         container.addView(title)
 
         val subtitle = TextView(this).apply {
-            text = "Juega sin datos móviles por Hotspot con joystick estilo Free Fire y controles editables"
+            text = "Juega sin datos por Hotspot (0 lag) o por Internet con Rollback a 60 FPS y controles estilo Free Fire"
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#94A3B8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
@@ -168,13 +169,24 @@ class MainActivity : AppCompatActivity() {
         })
 
         joinBtn = makeActionButton(
-            "🔗 Unirse a Sala por Hotspot / Wi-Fi",
+            "🔗 Unirse por Hotspot / Wi-Fi (Sin Datos)",
             Color.parseColor("#2563EB"),
             Color.parseColor("#60A5FA")
         ) {
             openJoinLanDialog()
         }
         container.addView(joinBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(10)
+        })
+
+        onlineBtn = makeActionButton(
+            "🌐 Jugar Online por Internet (60 FPS)",
+            Color.parseColor("#16A34A"),
+            Color.parseColor("#86EFAC")
+        ) {
+            openOnlineDialog()
+        }
+        container.addView(onlineBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(10)
         })
 
@@ -248,6 +260,7 @@ class MainActivity : AppCompatActivity() {
         val alpha = if (enabled) 1.0f else 0.45f
         hostBtn.isEnabled = enabled; hostBtn.alpha = alpha
         joinBtn.isEnabled = enabled; joinBtn.alpha = alpha
+        onlineBtn.isEnabled = enabled; onlineBtn.alpha = alpha
         playSoloBtn.isEnabled = enabled; playSoloBtn.alpha = alpha
     }
 
@@ -356,6 +369,142 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cancelar", null)
             .setOnDismissListener { discoverer.stop() }
             .show()
+    }
+
+    private fun openOnlineDialog() {
+        val rom = savedRomFile ?: return
+        val prefs = getSharedPreferences("sb5_app", MODE_PRIVATE)
+        val savedServer = prefs.getString("online_server_url", OnlineApi.DEFAULT_SERVER_URL) ?: OnlineApi.DEFAULT_SERVER_URL
+
+        val scroll = ScrollView(this)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(10))
+        }
+
+        val infoText = TextView(this).apply {
+            text = "Juega a distancia por Wi-Fi o 4G/5G a 60 FPS reales (solo envía botones, casi sin gastar datos)."
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, 0, 0, dp(10))
+        }
+        layout.addView(infoText)
+
+        var dialog: AlertDialog? = null
+
+        var serverInputRef: EditText? = null
+        val createOnlineBtn = Button(this).apply {
+            text = "➕ Crear Sala Online (genera código de 4 dígitos)"
+            isAllCaps = false
+            setOnClickListener {
+                val url = OnlineApi.normalizeHttpUrl(serverInputRef?.text?.toString() ?: savedServer)
+                prefs.edit().putString("online_server_url", url).apply()
+                dialog?.dismiss()
+                launchOnlineGame("online_host", url, "Sala Bomberman", "")
+            }
+        }
+        layout.addView(createOnlineBtn)
+
+        val roomsLabel = TextView(this).apply {
+            text = "Buscando salas Online activas (si Render estaba dormido tarda ~25s)..."
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(12), 0, dp(6))
+        }
+        layout.addView(roomsLabel)
+
+        val roomsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        layout.addView(roomsBox)
+
+        val codeLabel = TextView(this).apply {
+            text = "O únete con el código de 4 dígitos de tu amigo:"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        layout.addView(codeLabel)
+
+        val codeInput = EditText(this).apply {
+            hint = "Ej. 4829"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            isSingleLine = true
+        }
+        layout.addView(codeInput)
+
+        val serverLabel = TextView(this).apply {
+            text = "Servidor Online (ya preconfigurado):"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(0, dp(10), 0, dp(2))
+        }
+        layout.addView(serverLabel)
+
+        val serverInput = EditText(this).apply {
+            setText(savedServer)
+            isSingleLine = true
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        }
+        serverInputRef = serverInput
+        layout.addView(serverInput)
+
+        scroll.addView(layout)
+
+        OnlineApi.fetchRoomsAsync(savedServer) { rooms, err ->
+            runOnUiThread {
+                roomsBox.removeAllViews()
+                if (err != null) {
+                    roomsLabel.text = "⚠️ $err"
+                } else if (rooms.isEmpty()) {
+                    roomsLabel.text = "No hay salas Online abiertas ahora. ¡Crea una arriba!"
+                } else {
+                    roomsLabel.text = "Salas Online activas (toca para entrar):"
+                    for (r in rooms) {
+                        val b = Button(this).apply {
+                            text = "🌐 #${r.code} · ${r.roomName} (${r.players}/${r.maxPlayers})"
+                            isAllCaps = false
+                            setOnClickListener {
+                                val url = OnlineApi.normalizeHttpUrl(serverInput.text.toString())
+                                prefs.edit().putString("online_server_url", url).apply()
+                                dialog?.dismiss()
+                                launchOnlineGame("online_guest", url, r.roomName, r.code)
+                            }
+                        }
+                        roomsBox.addView(b)
+                    }
+                }
+            }
+        }
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("🌐 Multijugador Online (Internet)")
+            .setView(scroll)
+            .setPositiveButton("Unirse por código") { _, _ ->
+                val url = OnlineApi.normalizeHttpUrl(serverInput.text.toString())
+                prefs.edit().putString("online_server_url", url).apply()
+                val code = codeInput.text.toString().trim()
+                if (code.isNotEmpty() && rom.exists()) {
+                    launchOnlineGame("online_guest", url, "", code)
+                } else {
+                    Toast.makeText(this, "Ingresa el código de 4 dígitos o toca 'Crear Sala Online'", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cerrar", null)
+            .show()
+    }
+
+    private fun launchOnlineGame(mode: String, serverUrl: String, roomName: String, roomCode: String) {
+        val rom = savedRomFile
+        if (rom == null || !rom.exists()) {
+            Toast.makeText(this, "Primero selecciona BOMBER5.SMC", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = Intent(this, GameActivity::class.java).apply {
+            putExtra(GameActivity.EXTRA_MODE, mode)
+            putExtra(GameActivity.EXTRA_ROM_PATH, rom.absolutePath)
+            putExtra(GameActivity.EXTRA_SERVER_URL, serverUrl)
+            putExtra(GameActivity.EXTRA_ROOM_NAME, roomName)
+            putExtra(GameActivity.EXTRA_ROOM_CODE, roomCode)
+        }
+        startActivity(intent)
     }
 
     private fun launchGame(mode: String, roomName: String, hostIp: String) {
