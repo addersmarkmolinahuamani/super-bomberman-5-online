@@ -398,7 +398,12 @@ io.on("connection", (socket) => {
       if (!room) return;
       for (const sid of collectSocketIds(room.players)) {
         if (sid !== socket.id) {
-          io.to(sid).emit(eventName, payload);
+          if (eventName === "snapshot") {
+            // Volatile emit drops stale video frames instead of queuing multi-second lag
+            io.to(sid).volatile.emit(eventName, payload);
+          } else {
+            io.to(sid).emit(eventName, payload);
+          }
         }
       }
     });

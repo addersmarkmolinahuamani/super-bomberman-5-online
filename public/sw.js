@@ -1,4 +1,4 @@
-const CACHE_NAME = "sb5-online-v7";
+const CACHE_NAME = "sb5-online-v8";
 const APP_SHELL = [
   "/manifest.json",
   "/icon-192.png",

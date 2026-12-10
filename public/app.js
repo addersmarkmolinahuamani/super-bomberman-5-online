@@ -89,7 +89,7 @@
     const BTN = { UP: 4, DOWN: 5, LEFT: 6, RIGHT: 7 };
     const MAX_RADIUS = 46;
     const FOLLOW_THRESHOLD = 54;
-    const DEADZONE = 10;
+    const DEADZONE = 7;
 
     let activeTouchId = null;
     let originX = 0;
@@ -420,7 +420,8 @@
                   .arrayBuffer()
                   .then((buf) => {
                     if (hostRelayActive && np.socket && np.socket.connected) {
-                      np.socket.emit("snapshot", { sb5Frame: buf, mime: relayMime });
+                      // Use volatile emit so congested networks drop old frames instead of building lag
+                      np.socket.volatile.emit("snapshot", { sb5Frame: buf, mime: relayMime });
                     }
                   })
                   .catch(() => {})
@@ -429,12 +430,12 @@
                   });
               },
               relayMime,
-              0.62
+              0.46
             );
           } catch {
             hostRelayEncoding = false;
           }
-        }, 45); // ~22 fps WebP SNES relay
+        }, 42); // ~24 fps ultra-light WebP SNES relay (~2.5-4 KB/frame)
       }
 
       function removeGuestVideo() {
@@ -582,9 +583,10 @@
             }
 
             stopHostCapture();
+            // Native 1:1 SNES resolution (256x224, 16-aligned) -> 4x faster encode/decode = much lower latency!
             hostCaptureCanvas = document.createElement("canvas");
-            hostCaptureCanvas.width = 512;
-            hostCaptureCanvas.height = 384;
+            hostCaptureCanvas.width = 256;
+            hostCaptureCanvas.height = 224;
             Object.assign(hostCaptureCanvas.style, {
               position: "fixed",
               left: "0",
@@ -606,7 +608,7 @@
             } catch {}
 
             let lastDraw = 0;
-            const FRAME_MS = 1000 / 30;
+            const FRAME_MS = 1000 / 60;
             const pumpFrame = (now) => {
               if (!this.captureRunning || !hostCaptureCanvas) return;
               if (now - lastDraw >= FRAME_MS) {
@@ -624,7 +626,7 @@
               hostCaptureRaf = requestAnimationFrame(pumpFrame);
             };
 
-            const rawStream = hostCaptureCanvas.captureStream(30);
+            const rawStream = hostCaptureCanvas.captureStream(60);
             if (!rawStream || rawStream.getVideoTracks().length === 0) {
               resolve();
               return;
@@ -668,7 +670,7 @@
         });
       };
 
-      // 2. CODEC FIX: Prefer VP8 over buggy Android hardware H.264 encoders
+      // 2. CODEC & LOW-LATENCY FIX: Prefer VP8, set 60fps low-latency encoding, and disable redundant sync-control spam
       np._preferH264 = function (pc) {
         try {
           if (!window.RTCRtpSender || !RTCRtpSender.getCapabilities) return;
@@ -682,6 +684,54 @@
             trans.setCodecPreferences([...vp8, ...rest]);
           }
         } catch {}
+      };
+
+      // Avoid echoing every guest button press back over Socket.IO sync-control (cuts extra latency & bandwidth)
+      np._initModulePostMainLoop = function () {
+        if (this._origPostMainLoop) {
+          try {
+            this._origPostMainLoop();
+          } catch {}
+        }
+      };
+
+      // Tune WebRTC sender/receiver for minimum video latency (60fps, 0ms jitter buffer target)
+      const origCreatePC = np.createPeerConnection.bind(np);
+      np.createPeerConnection = function (peerId) {
+        const pc = origCreatePC(peerId);
+        if (!pc) return pc;
+
+        const tuneLowLatency = () => {
+          try {
+            if (this.owner) {
+              const sender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
+              if (sender) {
+                const p = sender.getParameters();
+                p.degradationPreference = "maintain-framerate";
+                if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+                p.encodings[0].maxFramerate = 60;
+                p.encodings[0].maxBitrate = 900000;
+                p.encodings[0].priority = "high";
+                p.encodings[0].networkPriority = "high";
+                sender.setParameters(p).catch(() => {});
+              }
+            } else {
+              pc.getReceivers().forEach((r) => {
+                if (r.track && r.track.kind === "video") {
+                  try { r.playoutDelayHint = 0; } catch {}
+                  try { r.jitterBufferTarget = 0; } catch {}
+                }
+              });
+            }
+          } catch {}
+        };
+
+        pc.addEventListener("connectionstatechange", () => {
+          if (pc.connectionState === "connected") tuneLowLatency();
+        });
+        pc.addEventListener("track", () => tuneLowLatency());
+
+        return pc;
       };
 
       // 3. ROOM JOINED HOOK: Prevent 15s auto-kick + wire Socket.IO video & input fallback!
