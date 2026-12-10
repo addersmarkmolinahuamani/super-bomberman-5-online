@@ -32,9 +32,11 @@
   const helpDialogEl = document.getElementById("mp-help-dialog");
   const closeHelpBtn = document.getElementById("close-help-btn");
   const openNetplayFromHelpBtn = document.getElementById("open-netplay-from-help");
+  const installAppBtn = document.getElementById("install-app-btn");
 
   let cachedRom = null;
   let toastTimer = null;
+  let deferredInstallPrompt = null;
 
   function showStageToast(msg, ms = 2600) {
     if (!stageToastEl) return;
@@ -160,6 +162,7 @@
         const touch = e.changedTouches[0];
         if (!touch) return;
         e.preventDefault();
+        e.stopPropagation();
 
         activeTouchId = touch.identifier;
         const rect = joystickZoneEl.getBoundingClientRect();
@@ -182,6 +185,7 @@
         for (const touch of e.changedTouches) {
           if (touch.identifier === activeTouchId) {
             e.preventDefault();
+            e.stopPropagation();
             updateFromTouch(touch);
             break;
           }
@@ -388,7 +392,21 @@
 
     lobbyEl.classList.add("hidden");
     stageEl.classList.remove("hidden");
+    document.body.classList.add("in-game");
     initFloatingJoystick();
+
+    // Prevent accidental Chrome pull-to-refresh while dragging down during gameplay
+    stageEl.addEventListener(
+      "touchmove",
+      (e) => {
+        const target = e.target;
+        if (target && target.closest && target.closest(".ejs_popup_box, dialog, input, textarea, select")) {
+          return;
+        }
+        e.preventDefault();
+      },
+      { passive: false }
+    );
 
     // Configure EmulatorJS globals before loading loader.js
     window.EJS_player = "#game";
@@ -560,6 +578,36 @@
     } else if (document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
     }
+  });
+
+  // --- PWA Install & Service Worker ---
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  }
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    if (installAppBtn) {
+      installAppBtn.classList.remove("hidden");
+    }
+  });
+
+  if (installAppBtn) {
+    installAppBtn.addEventListener("click", async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice.catch(() => null);
+      if (choice && choice.outcome === "accepted") {
+        installAppBtn.classList.add("hidden");
+      }
+      deferredInstallPrompt = null;
+    });
+  }
+
+  window.addEventListener("appinstalled", () => {
+    if (installAppBtn) installAppBtn.classList.add("hidden");
+    deferredInstallPrompt = null;
   });
 
   // --- Init ---

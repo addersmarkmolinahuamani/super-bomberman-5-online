@@ -29,6 +29,18 @@ body {
   color: var(--text);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+  overscroll-behavior-y: none;
+}
+
+body.in-game {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  touch-action: none;
+  overscroll-behavior: none;
 }
 
 .hidden {
@@ -267,6 +279,14 @@ code {
   color: var(--text);
 }
 
+.btn-install {
+  width: 100%;
+  background: linear-gradient(135deg, #16a34a, #15803d);
+  color: #fff;
+  border-color: rgba(134, 239, 172, 0.4);
+  box-shadow: 0 6px 18px rgba(22, 163, 74, 0.3);
+}
+
 .btn-lg {
   font-size: 1.05rem;
   padding: 13px 18px;
@@ -375,6 +395,8 @@ code {
   z-index: 100;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
+  overscroll-behavior: none;
+  touch-action: none;
 }
 
 .stage-bar {
@@ -451,9 +473,10 @@ body.custom-joystick-active .ejs_dpad_main {
   left: 0;
   bottom: 0;
   width: 48%;
-  height: 44%;
-  z-index: 40;
+  height: 48%;
+  z-index: 95;
   touch-action: none;
+  overscroll-behavior: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
