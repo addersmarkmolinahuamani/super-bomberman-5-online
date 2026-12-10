@@ -8,7 +8,6 @@
 
   const lobbyEl = document.getElementById("lobby");
   const stageEl = document.getElementById("stage");
-  const stageTitleEl = document.getElementById("stage-title");
   const dropzoneEl = document.getElementById("dropzone");
   const romInputEl = document.getElementById("rom-input");
   const savedBoxEl = document.getElementById("saved-rom-box");
@@ -23,9 +22,224 @@
   const statusPillEl = document.getElementById("server-status");
   const statusTextEl = document.getElementById("server-status-text");
   const exitGameBtn = document.getElementById("exit-game-btn");
+  const netplayBtn = document.getElementById("netplay-btn");
+  const helpBtn = document.getElementById("help-btn");
   const fullscreenBtn = document.getElementById("fullscreen-btn");
+  const joystickZoneEl = document.getElementById("joystick-zone");
+  const joystickBaseEl = document.getElementById("joystick-base");
+  const joystickKnobEl = document.getElementById("joystick-knob");
+  const stageToastEl = document.getElementById("stage-toast");
+  const helpDialogEl = document.getElementById("mp-help-dialog");
+  const closeHelpBtn = document.getElementById("close-help-btn");
+  const openNetplayFromHelpBtn = document.getElementById("open-netplay-from-help");
 
   let cachedRom = null;
+  let toastTimer = null;
+
+  function showStageToast(msg, ms = 2600) {
+    if (!stageToastEl) return;
+    stageToastEl.textContent = msg;
+    stageToastEl.classList.remove("hidden");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      stageToastEl.classList.add("hidden");
+    }, ms);
+  }
+
+  function isTouchDevice() {
+    return (
+      window.matchMedia("(pointer: coarse)").matches ||
+      "ontouchstart" in window ||
+      navigator.maxTouchPoints > 0
+    );
+  }
+
+  // --- Adaptive Floating Circular Joystick (Free Fire style) ---
+  function initFloatingJoystick() {
+    if (!isTouchDevice() || !joystickZoneEl || !joystickBaseEl || !joystickKnobEl) return;
+
+    document.body.classList.add("custom-joystick-active");
+    joystickZoneEl.classList.remove("hidden");
+
+    const BTN = { UP: 4, DOWN: 5, LEFT: 6, RIGHT: 7 };
+    const MAX_RADIUS = 46;
+    const FOLLOW_THRESHOLD = 54;
+    const DEADZONE = 10;
+
+    let activeTouchId = null;
+    let originX = 0;
+    let originY = 0;
+    const pressed = { 4: 0, 5: 0, 6: 0, 7: 0 };
+
+    function sendInput(id, value) {
+      if (pressed[id] === value) return;
+      pressed[id] = value;
+      const gm = window.EJS_emulator && window.EJS_emulator.gameManager;
+      if (gm && typeof gm.simulateInput === "function") {
+        gm.simulateInput(0, id, value);
+      }
+    }
+
+    function setDirections(up, down, left, right) {
+      sendInput(BTN.UP, up ? 1 : 0);
+      sendInput(BTN.DOWN, down ? 1 : 0);
+      sendInput(BTN.LEFT, left ? 1 : 0);
+      sendInput(BTN.RIGHT, right ? 1 : 0);
+      joystickBaseEl.dataset.up = up ? "1" : "0";
+      joystickBaseEl.dataset.down = down ? "1" : "0";
+      joystickBaseEl.dataset.left = left ? "1" : "0";
+      joystickBaseEl.dataset.right = right ? "1" : "0";
+    }
+
+    function resetJoystick() {
+      activeTouchId = null;
+      setDirections(false, false, false, false);
+      joystickBaseEl.classList.remove("active");
+      joystickBaseEl.style.left = "";
+      joystickBaseEl.style.top = "";
+      joystickKnobEl.style.transform = "translate(-50%, -50%)";
+    }
+
+    function clampOrigin(x, y, rect) {
+      const pad = 42;
+      return {
+        x: Math.max(pad, Math.min(rect.width - pad, x)),
+        y: Math.max(pad, Math.min(rect.height - pad, y)),
+      };
+    }
+
+    function updateFromTouch(touch) {
+      const rect = joystickZoneEl.getBoundingClientRect();
+      const tx = touch.clientX - rect.left;
+      const ty = touch.clientY - rect.top;
+
+      let dx = tx - originX;
+      let dy = ty - originY;
+      let dist = Math.hypot(dx, dy);
+
+      // Free Fire-style adaptive floating: if thumb drags far, base follows smoothly
+      if (dist > FOLLOW_THRESHOLD) {
+        const excess = dist - MAX_RADIUS;
+        const next = clampOrigin(
+          originX + (dx / dist) * excess,
+          originY + (dy / dist) * excess,
+          rect
+        );
+        originX = next.x;
+        originY = next.y;
+        joystickBaseEl.style.left = `${originX}px`;
+        joystickBaseEl.style.top = `${originY}px`;
+        dx = tx - originX;
+        dy = ty - originY;
+        dist = Math.hypot(dx, dy);
+      }
+
+      const clampedDist = Math.min(dist, MAX_RADIUS);
+      const kx = dist > 0 ? (dx / dist) * clampedDist : 0;
+      const ky = dist > 0 ? (dy / dist) * clampedDist : 0;
+      joystickKnobEl.style.transform = `translate(calc(-50% + ${kx}px), calc(-50% + ${ky}px))`;
+
+      if (dist < DEADZONE) {
+        setDirections(false, false, false, false);
+        return;
+      }
+
+      const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      // 4-way primary sectors with slight diagonal overlap for smooth Bomberman cornering
+      const right = deg >= -56 && deg <= 56;
+      const down = deg >= 34 && deg <= 146;
+      const left = deg >= 124 || deg <= -124;
+      const up = deg <= -34 && deg >= -146;
+      setDirections(up, down, left, right);
+    }
+
+    joystickZoneEl.addEventListener(
+      "touchstart",
+      (e) => {
+        if (activeTouchId !== null) return;
+        const touch = e.changedTouches[0];
+        if (!touch) return;
+        e.preventDefault();
+
+        activeTouchId = touch.identifier;
+        const rect = joystickZoneEl.getBoundingClientRect();
+        const start = clampOrigin(touch.clientX - rect.left, touch.clientY - rect.top, rect);
+        originX = start.x;
+        originY = start.y;
+
+        joystickBaseEl.style.left = `${originX}px`;
+        joystickBaseEl.style.top = `${originY}px`;
+        joystickBaseEl.classList.add("active");
+        updateFromTouch(touch);
+      },
+      { passive: false }
+    );
+
+    joystickZoneEl.addEventListener(
+      "touchmove",
+      (e) => {
+        if (activeTouchId === null) return;
+        for (const touch of e.changedTouches) {
+          if (touch.identifier === activeTouchId) {
+            e.preventDefault();
+            updateFromTouch(touch);
+            break;
+          }
+        }
+      },
+      { passive: false }
+    );
+
+    const handleTouchEnd = (e) => {
+      if (activeTouchId === null) return;
+      for (const touch of e.changedTouches) {
+        if (touch.identifier === activeTouchId) {
+          e.preventDefault();
+          resetJoystick();
+          break;
+        }
+      }
+    };
+
+    joystickZoneEl.addEventListener("touchend", handleTouchEnd, { passive: false });
+    joystickZoneEl.addEventListener("touchcancel", handleTouchEnd, { passive: false });
+
+    // Hide/passthrough joystick whenever an EmulatorJS menu (like Netplay) is open
+    setInterval(() => {
+      const emu = window.EJS_emulator;
+      const menuOpen = Boolean(
+        (emu && emu.frontend && typeof emu.frontend.isMenuOpen === "function" && emu.frontend.isMenuOpen()) ||
+        (emu && emu.netplay && typeof emu.netplay.isMenuOpen === "function" && emu.netplay.isMenuOpen())
+      );
+      if (menuOpen) {
+        if (activeTouchId !== null) resetJoystick();
+        joystickZoneEl.classList.add("passthrough");
+      } else {
+        joystickZoneEl.classList.remove("passthrough");
+      }
+    }, 250);
+  }
+
+  function openNetplayMenu() {
+    const emu = window.EJS_emulator;
+    if (!emu || !emu.frontend) {
+      showStageToast("Espera un segundo a que cargue el juego...");
+      return;
+    }
+
+    const netplayButton =
+      emu.frontend.elements &&
+      emu.frontend.elements.bottomBar &&
+      emu.frontend.elements.bottomBar.netplay &&
+      emu.frontend.elements.bottomBar.netplay[0];
+
+    if (netplayButton) {
+      netplayButton.click();
+      return;
+    }
+
+    showStageToast("Netplay no está disponible aún. Verifica la URL del servidor.");
+  }
 
   // --- IndexedDB helpers so mobile friends only pick BOMBER5.SMC once ---
   function openDb() {
@@ -158,7 +372,7 @@
 
     lobbyEl.classList.add("hidden");
     stageEl.classList.remove("hidden");
-    stageTitleEl.textContent = romName.replace(/\.(smc|sfc|zip)$/i, "");
+    initFloatingJoystick();
 
     // Configure EmulatorJS globals before loading loader.js
     window.EJS_player = "#game";
@@ -289,6 +503,39 @@
   exitGameBtn.addEventListener("click", () => {
     window.location.reload();
   });
+
+  if (netplayBtn) {
+    netplayBtn.addEventListener("click", () => {
+      openNetplayMenu();
+    });
+  }
+
+  if (helpBtn && helpDialogEl) {
+    helpBtn.addEventListener("click", () => {
+      if (typeof helpDialogEl.showModal === "function") {
+        helpDialogEl.showModal();
+      }
+    });
+  }
+
+  if (closeHelpBtn && helpDialogEl) {
+    closeHelpBtn.addEventListener("click", () => {
+      helpDialogEl.close();
+    });
+  }
+
+  if (helpDialogEl) {
+    helpDialogEl.addEventListener("click", (e) => {
+      if (e.target === helpDialogEl) helpDialogEl.close();
+    });
+  }
+
+  if (openNetplayFromHelpBtn && helpDialogEl) {
+    openNetplayFromHelpBtn.addEventListener("click", () => {
+      helpDialogEl.close();
+      openNetplayMenu();
+    });
+  }
 
   fullscreenBtn.addEventListener("click", () => {
     const el = document.documentElement;

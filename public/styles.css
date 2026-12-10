@@ -398,6 +398,12 @@ code {
   text-overflow: ellipsis;
 }
 
+.stage-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .bar-btn {
   appearance: none;
   background: rgba(255, 255, 255, 0.08);
@@ -405,11 +411,18 @@ code {
   color: var(--text);
   border-radius: 8px;
   padding: 6px 10px;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
   touch-action: manipulation;
+}
+
+.bar-btn-accent {
+  background: linear-gradient(135deg, var(--accent), #ea580c);
+  border-color: rgba(250, 204, 21, 0.45);
+  color: #fff;
+  box-shadow: 0 2px 10px rgba(249, 115, 22, 0.35);
 }
 
 .emulator-wrap {
@@ -417,9 +430,198 @@ code {
   width: 100%;
   min-height: 0;
   position: relative;
+  overflow: hidden;
 }
 
 #game {
   width: 100%;
   height: 100%;
+}
+
+/* Hide EmulatorJS default static cross D-Pad when our floating circular joystick is active */
+body.custom-joystick-active .b_dpad,
+body.custom-joystick-active .ejs_dpad_main {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+/* Adaptive floating circular joystick (Free Fire style) */
+.joystick-zone {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 48%;
+  height: 44%;
+  z-index: 40;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.joystick-zone.passthrough {
+  pointer-events: none;
+  opacity: 0;
+}
+
+.joystick-base {
+  position: absolute;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.06) 0%, rgba(15, 23, 42, 0.35) 100%);
+  transform: translate(-50%, -50%);
+  left: 42%;
+  top: 56%;
+  opacity: 0.65;
+  transition: opacity 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  pointer-events: none;
+}
+
+.joystick-base.active {
+  opacity: 1;
+  border-color: rgba(249, 115, 22, 0.85);
+  box-shadow: 0 0 22px rgba(249, 115, 22, 0.32), inset 0 0 18px rgba(250, 204, 21, 0.12);
+}
+
+.joystick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle at 35% 35%, #fde047, #f97316 70%, #c2410c);
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.joy-arrow {
+  position: absolute;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.35);
+  transition: color 0.08s ease, transform 0.08s ease;
+  pointer-events: none;
+}
+
+.joy-up {
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.joy-down {
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.joy-left {
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.joy-right {
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.joystick-base[data-up="1"] .joy-up,
+.joystick-base[data-down="1"] .joy-down,
+.joystick-base[data-left="1"] .joy-left,
+.joystick-base[data-right="1"] .joy-right {
+  color: #facc15;
+  text-shadow: 0 0 8px rgba(250, 204, 21, 0.9);
+}
+
+/* Landscape mobile adjustment */
+@media (orientation: landscape) and (max-height: 520px) {
+  .joystick-zone {
+    width: 40%;
+    height: 75%;
+  }
+
+  .joystick-base {
+    width: 110px;
+    height: 110px;
+    left: 34%;
+    top: 62%;
+  }
+
+  .joystick-knob {
+    width: 46px;
+    height: 46px;
+  }
+}
+
+.stage-toast {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(249, 115, 22, 0.6);
+  color: #f8fafc;
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  max-width: 90%;
+  text-align: center;
+}
+
+/* Multiplayer Help Dialog */
+.help-dialog {
+  width: min(92vw, 440px);
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: #0f172a;
+  color: var(--text);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+.help-dialog::backdrop {
+  background: rgba(2, 6, 23, 0.75);
+  backdrop-filter: blur(4px);
+}
+
+.help-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.help-dialog-head h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--accent-2);
+}
+
+.help-steps {
+  margin: 0 0 16px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.help-steps strong {
+  color: #fff;
+}
+
+.help-dialog-actions {
+  display: flex;
 }

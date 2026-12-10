@@ -106,13 +106,54 @@
   <section id="stage" class="stage hidden" aria-label="Pantalla del juego">
     <header class="stage-bar">
       <button id="exit-game-btn" type="button" class="bar-btn">← Salir</button>
-      <span id="stage-title" class="stage-title">Super Bomberman 5</span>
-      <button id="fullscreen-btn" type="button" class="bar-btn">⛶ Pantalla completa</button>
+      <div class="stage-bar-actions">
+        <button id="netplay-btn" type="button" class="bar-btn bar-btn-accent">🌐 Amigos</button>
+        <button id="help-btn" type="button" class="bar-btn" aria-label="Cómo jugar con amigos">?</button>
+        <button id="fullscreen-btn" type="button" class="bar-btn" aria-label="Pantalla completa">⛶</button>
+      </div>
     </header>
     <div class="emulator-wrap">
       <div id="game"></div>
+
+      <!-- Adaptive floating circular joystick (Free Fire style) for touch devices -->
+      <div id="joystick-zone" class="joystick-zone hidden" aria-label="Joystick direccional táctil">
+        <div id="joystick-base" class="joystick-base">
+          <span class="joy-arrow joy-up" aria-hidden="true">▲</span>
+          <span class="joy-arrow joy-down" aria-hidden="true">▼</span>
+          <span class="joy-arrow joy-left" aria-hidden="true">◀</span>
+          <span class="joy-arrow joy-right" aria-hidden="true">▶</span>
+          <div id="joystick-knob" class="joystick-knob"></div>
+        </div>
+      </div>
+
+      <div id="stage-toast" class="stage-toast hidden" role="status" aria-live="polite"></div>
     </div>
   </section>
+
+  <!-- Quick Multiplayer Help Modal -->
+  <dialog id="mp-help-dialog" class="help-dialog">
+    <div class="help-dialog-head">
+      <h3>🌐 Cómo jugar online con amigos</h3>
+      <button id="close-help-btn" type="button" class="bar-btn" aria-label="Cerrar">✕</button>
+    </div>
+    <ol class="help-steps">
+      <li>
+        <strong>Envía lo mismo a tus amigos:</strong> pásales este enlace y tu archivo <code>BOMBER5.SMC</code> por WhatsApp (como documento).
+      </li>
+      <li>
+        <strong>Quien crea la sala (Jugador 1):</strong> toca el botón naranja <strong>🌐 Amigos</strong> arriba → pulsa <strong>Create a Room</strong> → pon tu nombre y dale a crear.
+      </li>
+      <li>
+        <strong>Tus amigos se unen:</strong> abren el juego en su celular, tocan <strong>🌐 Amigos</strong> arriba → verán tu sala en la lista y pulsan <strong>Join</strong>.
+      </li>
+      <li>
+        <strong>Activa a tus amigos en el juego:</strong> en <strong>BATTLE GAME → Player Select</strong>, cambia <code>2PLAYER</code>, <code>3PLAYER</code>, etc. de <code>COM</code> a <code>MAN</code> para cada amigo conectado.
+      </li>
+    </ol>
+    <div class="help-dialog-actions">
+      <button id="open-netplay-from-help" type="button" class="btn btn-primary">Abrir sala Netplay ahora</button>
+    </div>
+  </dialog>
 
   <script src="./app.js"></script>
 </body>
