@@ -1,5 +1,10 @@
 # Dependencies
 node_modules/
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/app/src/main/jniLibs/
+*.apk
 
 # ROMs, emulators, and save files (NEVER upload copyrighted ROMs to GitHub)
 super nintendo/

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.SB5" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">#080C18</item>
+        <item name="android:statusBarColor">#080C18</item>
+        <item name="android:navigationBarColor">#080C18</item>
+        <item name="colorPrimary">#F97316</item>
+        <item name="colorAccent">#FACC15</item>
+    </style>
+</resources>
