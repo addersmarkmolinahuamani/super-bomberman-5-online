@@ -1,4 +1,15 @@
 (() => {
+  // CRITICAL FOR MOBILE NETPLAY:
+  // Force preserveDrawingBuffer: true on WebGL contexts so Android Chrome can capture
+  // live game frames from RetroArch's WebGL canvas instead of cleared black frames.
+  const origGetContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, attrs) {
+    if (type === "webgl" || type === "webgl2" || type === "experimental-webgl") {
+      attrs = Object.assign({}, attrs, { preserveDrawingBuffer: true });
+    }
+    return origGetContext.call(this, type, attrs);
+  };
+
   const DB_NAME = "sb5-online-db";
   const STORE_NAME = "roms";
   const ROM_KEY = "last-rom";
@@ -261,6 +272,257 @@
     showStageToast("Netplay no está disponible aún. Verifica la URL del servidor.");
   }
 
+  // --- Patch EmulatorJS Netplay for reliable Android/iOS video streaming ---
+  function installNetplayVideoFix() {
+    let attempts = 0;
+    const timer = setInterval(() => {
+      attempts++;
+      if (attempts > 160) {
+        clearInterval(timer);
+        return;
+      }
+
+      const emu = window.EJS_emulator;
+      const np = emu && emu.netplay;
+      if (!np || np.__sb5Patched) return;
+
+      np.__sb5Patched = true;
+      clearInterval(timer);
+
+      const emulatorWrap = document.querySelector(".emulator-wrap") || stageEl;
+
+      // 1. HOST FIX: Capture through a clean 2D canvas (512x384, 16-aligned) instead of
+      // calling captureStream() directly on a WebGL canvas (which outputs black frames on Android Chrome).
+      let hostCaptureRaf = null;
+      let hostCaptureCanvas = null;
+
+      function stopHostCapture() {
+        if (hostCaptureRaf) {
+          cancelAnimationFrame(hostCaptureRaf);
+          hostCaptureRaf = null;
+        }
+        if (hostCaptureCanvas && hostCaptureCanvas.parentNode) {
+          hostCaptureCanvas.parentNode.removeChild(hostCaptureCanvas);
+        }
+        hostCaptureCanvas = null;
+      }
+
+      np.initWebRTCStream = function () {
+        if (this.localStream) return Promise.resolve();
+
+        if (this.emu.Module && this.emu.Module.AL && this.emu.Module.AL.currentCtx && this.emu.Module.AL.currentCtx.audioCtx) {
+          this.emu.Module.AL.currentCtx.audioCtx.resume().catch(() => {});
+        }
+
+        return new Promise((resolve) => {
+          try {
+            const emuCanvas =
+              (this.emu.frontend && this.emu.frontend.canvas) ||
+              this.emu.canvas ||
+              document.querySelector("#game canvas");
+
+            if (!emuCanvas) {
+              resolve();
+              return;
+            }
+
+            stopHostCapture();
+            hostCaptureCanvas = document.createElement("canvas");
+            hostCaptureCanvas.width = 512;
+            hostCaptureCanvas.height = 384;
+            // Attach visibly (1x1 transparent) so Android Chrome never throttles captureStream()
+            Object.assign(hostCaptureCanvas.style, {
+              position: "fixed",
+              left: "0",
+              top: "0",
+              width: "1px",
+              height: "1px",
+              opacity: "0.01",
+              pointerEvents: "none",
+              zIndex: "-1",
+            });
+            document.body.appendChild(hostCaptureCanvas);
+            const ctx = hostCaptureCanvas.getContext("2d", { alpha: false });
+            ctx.imageSmoothingEnabled = false;
+            ctx.fillStyle = "#000";
+            ctx.fillRect(0, 0, hostCaptureCanvas.width, hostCaptureCanvas.height);
+
+            // Paint one initial frame immediately before capturing
+            try {
+              if (emuCanvas.width > 0 && emuCanvas.height > 0) {
+                ctx.drawImage(emuCanvas, 0, 0, hostCaptureCanvas.width, hostCaptureCanvas.height);
+              }
+            } catch {}
+
+            let lastDraw = 0;
+            const FRAME_MS = 1000 / 30;
+            const pumpFrame = (now) => {
+              if (!this.captureRunning || !hostCaptureCanvas) return;
+              if (now - lastDraw >= FRAME_MS) {
+                try {
+                  const src =
+                    (this.emu.frontend && this.emu.frontend.canvas) ||
+                    this.emu.canvas ||
+                    emuCanvas;
+                  if (src && src.width > 0 && src.height > 0) {
+                    ctx.imageSmoothingEnabled = false;
+                    ctx.drawImage(src, 0, 0, hostCaptureCanvas.width, hostCaptureCanvas.height);
+                  }
+                } catch {}
+                lastDraw = now;
+              }
+              hostCaptureRaf = requestAnimationFrame(pumpFrame);
+            };
+
+            const rawStream = hostCaptureCanvas.captureStream(30);
+            if (!rawStream || rawStream.getVideoTracks().length === 0) {
+              resolve();
+              return;
+            }
+
+            try {
+              rawStream.getVideoTracks()[0].contentHint = "motion";
+            } catch {}
+
+            const finalStream = new MediaStream();
+            rawStream.getVideoTracks().forEach((t) => finalStream.addTrack(t));
+
+            // Keep host audio capture
+            try {
+              let audioAdded = false;
+              if (typeof this._captureHostAudio === "function") {
+                const directAudio = this._captureHostAudio();
+                if (directAudio && directAudio.getAudioTracks().length > 0) {
+                  directAudio.getAudioTracks().forEach((t) => finalStream.addTrack(t));
+                  audioAdded = true;
+                }
+              }
+              if (!audioAdded && typeof this.emu.collectScreenRecordingMediaTracks === "function") {
+                const tmp = document.createElement("canvas");
+                tmp.width = 2;
+                tmp.height = 2;
+                const fallbackStream = this.emu.collectScreenRecordingMediaTracks(tmp);
+                if (fallbackStream) {
+                  fallbackStream.getAudioTracks().forEach((t) => finalStream.addTrack(t));
+                }
+              }
+            } catch {}
+
+            this.localStream = finalStream;
+            this.captureRunning = true;
+            hostCaptureRaf = requestAnimationFrame(pumpFrame);
+            resolve();
+          } catch (err) {
+            console.error("[SB5 HOST] initWebRTCStream patch error:", err);
+            resolve();
+          }
+        });
+      };
+
+      // 2. CODEC FIX: Prefer VP8 over Android hardware H.264 encoders (which often produce
+      // black video frames on Xiaomi/Qualcomm/MediaTek mobile Chrome).
+      np._preferH264 = function (pc) {
+        try {
+          if (!window.RTCRtpSender || !RTCRtpSender.getCapabilities) return;
+          const caps = RTCRtpSender.getCapabilities("video");
+          if (!caps || !caps.codecs) return;
+          const vp8 = caps.codecs.filter((c) => (c.mimeType || "").toLowerCase() === "video/vp8");
+          if (!vp8.length) return;
+          const trans = pc.getTransceivers().find((t) => t && t.sender && t.sender.track && t.sender.track.kind === "video");
+          if (trans && trans.setCodecPreferences) {
+            const rest = caps.codecs.filter((c) => (c.mimeType || "").toLowerCase() !== "video/vp8");
+            trans.setCodecPreferences([...vp8, ...rest]);
+          }
+        } catch {}
+      };
+
+      // 3. GUEST FIX: Mount the remote <video> element directly in the visible DOM!
+      // Android Chrome suspends decoding on detached display:none <video> elements,
+      // causing drawImage(video) onto netplayCanvas to draw solid black.
+      function removeGuestVideo() {
+        const existing = document.getElementById("guest-remote-video");
+        if (existing) existing.remove();
+      }
+
+      const origDrawVideoToCanvas = np.drawVideoToCanvas.bind(np);
+      np.drawVideoToCanvas = function () {
+        const video = this.video;
+        if (!video) return origDrawVideoToCanvas();
+
+        removeGuestVideo();
+        video.id = "guest-remote-video";
+        video.muted = true;
+        video.autoplay = true;
+        video.playsInline = true;
+        video.setAttribute("playsinline", "");
+        video.setAttribute("webkit-playsinline", "");
+        video.style.display = "block";
+        video.style.visibility = "visible";
+
+        emulatorWrap.appendChild(video);
+
+        // Hide the black overlay canvas once visible <video> is mounted
+        if (this.emu.netplayCanvas) {
+          this.emu.netplayCanvas.style.display = "none";
+        }
+
+        const ensurePlaying = () => {
+          if (!video.srcObject) return;
+          const p = video.play();
+          if (p && typeof p.catch === "function") {
+            p.catch(() => {});
+          }
+        };
+
+        ensurePlaying();
+        video.onloadedmetadata = ensurePlaying;
+        video.onloadeddata = () => {
+          ensurePlaying();
+          if (video.videoWidth > 0) {
+            showStageToast("Video conectado", 1500);
+          }
+        };
+
+        // Keep trying play() if mobile browser paused video before frames arrived
+        const watchdog = setInterval(() => {
+          if (!document.getElementById("guest-remote-video")) {
+            clearInterval(watchdog);
+            return;
+          }
+          if (video.paused && video.srcObject) {
+            ensurePlaying();
+          }
+        }, 1000);
+
+        // Also retry play() on first tap in case mobile browser paused autoplay
+        const unlockPlay = () => {
+          ensurePlaying();
+          if (video.readyState >= 2 && !video.paused) {
+            document.removeEventListener("touchstart", unlockPlay, true);
+            document.removeEventListener("pointerdown", unlockPlay, true);
+          }
+        };
+        document.addEventListener("touchstart", unlockPlay, true);
+        document.addEventListener("pointerdown", unlockPlay, true);
+
+        this.stopDrawLoop = () => {
+          clearInterval(watchdog);
+          document.removeEventListener("touchstart", unlockPlay, true);
+          document.removeEventListener("pointerdown", unlockPlay, true);
+          removeGuestVideo();
+        };
+      };
+
+      // 4. Clean up on room leave
+      const origLeaveRoom = np.leaveRoom.bind(np);
+      np.leaveRoom = function () {
+        stopHostCapture();
+        removeGuestVideo();
+        return origLeaveRoom();
+      };
+    }, 150);
+  }
+
   // --- IndexedDB helpers so mobile friends only pick BOMBER5.SMC once ---
   function openDb() {
     return new Promise((resolve, reject) => {
@@ -477,6 +739,7 @@
     script.src = "https://cdn.emulatorjs.org/nightly/data/loader.js";
     script.async = true;
     document.body.appendChild(script);
+    installNetplayVideoFix();
   }
 
   async function handleFile(file) {

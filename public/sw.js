@@ -1,4 +1,4 @@
-const CACHE_NAME = "sb5-online-v3";
+const CACHE_NAME = "sb5-online-v4";
 const APP_SHELL = [
   "/",
   "/index.html",
