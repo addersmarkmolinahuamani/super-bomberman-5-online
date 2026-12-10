@@ -56,6 +56,42 @@ app.get("/health", (_req, res) => {
   res.json({ ok: true, rooms: rooms.size });
 });
 
+// Optional ICE/TURN config (reads TURN_URL, TURN_USER, TURN_PASS from env if configured)
+app.get("/ice-config", (_req, res) => {
+  const iceServers = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" },
+  ];
+
+  if (process.env.TURN_URL) {
+    const turnEntry = { urls: process.env.TURN_URL };
+    if (process.env.TURN_USER) turnEntry.username = process.env.TURN_USER;
+    if (process.env.TURN_PASS) turnEntry.credential = process.env.TURN_PASS;
+    iceServers.push(turnEntry);
+  } else {
+    iceServers.push(
+      {
+        urls: "turn:openrelay.metered.ca:80",
+        username: "openrelayproject",
+        credential: "openrelayproject",
+      },
+      {
+        urls: "turn:openrelay.metered.ca:443",
+        username: "openrelayproject",
+        credential: "openrelayproject",
+      },
+      {
+        urls: "turn:openrelay.metered.ca:443?transport=tcp",
+        username: "openrelayproject",
+        credential: "openrelayproject",
+      }
+    );
+  }
+
+  res.json({ iceServers });
+});
+
 // EmulatorJS Netplay HTTP endpoints
 app.get("/list", (req, res) => {
   const dom = req.query.domain;

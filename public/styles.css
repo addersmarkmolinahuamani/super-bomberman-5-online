@@ -460,6 +460,29 @@ code {
   height: 100%;
 }
 
+/* Keep EmulatorJS virtual gamepad buttons visible above Netplay remote video canvas */
+.ejs_virtualGamepad_parent {
+  z-index: 80 !important;
+}
+
+.ejs_popup_box {
+  z-index: 200 !important;
+}
+
+/* Ensure guest Netplay canvas fits cleanly in portrait mobile without hiding controls */
+#game .ejs_parent > canvas.ejs_canvas {
+  z-index: 10 !important;
+  object-fit: contain !important;
+  background: #000;
+}
+
+@media (orientation: portrait) and (max-width: 768px) {
+  #game .ejs_parent > canvas.ejs_canvas {
+    height: 46% !important;
+    top: 0 !important;
+  }
+}
+
 /* Hide EmulatorJS default static cross D-Pad when our floating circular joystick is active */
 body.custom-joystick-active .b_dpad,
 body.custom-joystick-active .ejs_dpad_main {

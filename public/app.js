@@ -383,17 +383,65 @@
   }
 
   // --- Launch EmulatorJS ---
-  function launchGame(romName, arrayBuffer) {
+  async function launchGame(romName, arrayBuffer) {
     const blob = new Blob([arrayBuffer], { type: "application/octet-stream" });
     const blobUrl = URL.createObjectURL(blob);
 
     const netplayUrl = normalizeServerUrl(netplayUrlEl.value);
     const gameId = Number(gameIdEl.value) || DEFAULT_GAME_ID;
 
+    let iceServers = [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:stun.cloudflare.com:3478" },
+      {
+        urls: "turn:openrelay.metered.ca:80",
+        username: "openrelayproject",
+        credential: "openrelayproject",
+      },
+      {
+        urls: "turn:openrelay.metered.ca:443",
+        username: "openrelayproject",
+        credential: "openrelayproject",
+      },
+      {
+        urls: "turn:openrelay.metered.ca:443?transport=tcp",
+        username: "openrelayproject",
+        credential: "openrelayproject",
+      },
+    ];
+
+    if (netplayUrl) {
+      try {
+        const res = await fetch(`${netplayUrl}/ice-config`, { mode: "cors" });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+            iceServers = data.iceServers;
+          }
+        }
+      } catch {
+        // Fallback to default ICE servers
+      }
+    }
+
     lobbyEl.classList.add("hidden");
     stageEl.classList.remove("hidden");
     document.body.classList.add("in-game");
     initFloatingJoystick();
+
+    // Prevent Google Password Manager breach popup on EmulatorJS room password inputs
+    const pwObserver = new MutationObserver(() => {
+      const pwInputs = document.querySelectorAll('#game input[type="password"]');
+      pwInputs.forEach((inp) => {
+        inp.type = "text";
+        inp.setAttribute("autocomplete", "off");
+        inp.setAttribute("autocorrect", "off");
+        inp.setAttribute("autocapitalize", "off");
+        inp.setAttribute("spellcheck", "false");
+      });
+    });
+    pwObserver.observe(stageEl, { childList: true, subtree: true });
 
     // Prevent accidental Chrome pull-to-refresh while dragging down during gameplay
     stageEl.addEventListener(
@@ -422,22 +470,7 @@
 
     if (netplayUrl) {
       window.EJS_netplayServer = netplayUrl;
-      window.EJS_netplayICEServers = [
-        { urls: "stun:stun.l.google.com:19302" },
-        { urls: "stun:stun1.l.google.com:19302" },
-        { urls: "stun:stun2.l.google.com:19302" },
-        { urls: "stun:stun.nextcloud.com:3478" },
-        {
-          urls: "turn:openrelay.metered.ca:80",
-          username: "openrelayproject",
-          credential: "openrelayproject",
-        },
-        {
-          urls: "turn:openrelay.metered.ca:443",
-          username: "openrelayproject",
-          credential: "openrelayproject",
-        },
-      ];
+      window.EJS_netplayICEServers = iceServers;
     }
 
     const script = document.createElement("script");
