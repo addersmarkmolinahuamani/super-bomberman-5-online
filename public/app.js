@@ -209,7 +209,8 @@
       const emu = window.EJS_emulator;
       const menuOpen = Boolean(
         (emu && emu.frontend && typeof emu.frontend.isMenuOpen === "function" && emu.frontend.isMenuOpen()) ||
-        (emu && emu.netplay && typeof emu.netplay.isMenuOpen === "function" && emu.netplay.isMenuOpen())
+        (emu && emu.netplay && typeof emu.netplay.isMenuOpen === "function" && emu.netplay.isMenuOpen()) ||
+        (emu && emu.netplayMenu && emu.netplayMenu.style && emu.netplayMenu.style.display !== "none")
       );
       if (menuOpen) {
         if (activeTouchId !== null) resetJoystick();
@@ -222,16 +223,31 @@
 
   function openNetplayMenu() {
     const emu = window.EJS_emulator;
-    if (!emu || !emu.frontend) {
+    if (!emu) {
       showStageToast("Espera un segundo a que cargue el juego...");
       return;
     }
 
+    if (typeof emu.openNetplayMenu === "function") {
+      emu.openNetplayMenu();
+      return;
+    }
+
+    if (emu.netplay && typeof emu.netplay.openMenu === "function") {
+      emu.netplay.openMenu();
+      return;
+    }
+
     const netplayButton =
-      emu.frontend.elements &&
-      emu.frontend.elements.bottomBar &&
-      emu.frontend.elements.bottomBar.netplay &&
-      emu.frontend.elements.bottomBar.netplay[0];
+      (emu.frontend &&
+        emu.frontend.elements &&
+        emu.frontend.elements.bottomBar &&
+        emu.frontend.elements.bottomBar.netplay &&
+        emu.frontend.elements.bottomBar.netplay[0]) ||
+      (emu.elements &&
+        emu.elements.bottomBar &&
+        emu.elements.bottomBar.netplay &&
+        emu.elements.bottomBar.netplay[0]);
 
     if (netplayButton) {
       netplayButton.click();
@@ -379,7 +395,7 @@
     window.EJS_core = "snes";
     window.EJS_gameName = romName;
     window.EJS_gameUrl = blobUrl;
-    window.EJS_pathtodata = "https://cdn.emulatorjs.org/stable/data/";
+    window.EJS_pathtodata = "https://cdn.emulatorjs.org/nightly/data/";
     window.EJS_color = "#f97316";
     window.EJS_language = "es-ES";
     window.EJS_startOnLoaded = true;
@@ -407,7 +423,7 @@
     }
 
     const script = document.createElement("script");
-    script.src = "https://cdn.emulatorjs.org/stable/data/loader.js";
+    script.src = "https://cdn.emulatorjs.org/nightly/data/loader.js";
     script.async = true;
     document.body.appendChild(script);
   }
